@@ -170,7 +170,13 @@ export interface ShippingAddress {
 }
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "refunded";
-export type OrderStatus = "confirmed" | "processing" | "shipped" | "delivered" | "cancelled";
+export type OrderStatus =
+  | "placed"
+  | "confirmed"
+  | "processing"
+  | "shipped"
+  | "delivered"
+  | "cancelled";
 
 export interface Order {
   id: string;

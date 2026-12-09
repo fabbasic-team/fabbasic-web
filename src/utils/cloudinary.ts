@@ -1,9 +1,9 @@
 import { v2 as cloudinary } from "cloudinary";
 
 cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME || "bwu4hzuc",
-  api_key: process.env.CLOUDINARY_API_KEY || "838626792516452",
-  api_secret: process.env.CLOUDINARY_API_SECRET || "2XWAPp3prNsF3HGncI3crZPia_Q",
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
   secure: true,
 });
 
@@ -24,6 +24,14 @@ export async function uploadToCloudinary(
   folder: string = "fab-basic/products",
   customPublicId?: string
 ): Promise<UploadResult> {
+  if (
+    !process.env.CLOUDINARY_CLOUD_NAME ||
+    !process.env.CLOUDINARY_API_KEY ||
+    !process.env.CLOUDINARY_API_SECRET
+  ) {
+    throw new Error("Missing Cloudinary credentials in server environment variables.");
+  }
+
   const options: Record<string, any> = {
     folder,
     resource_type: "image",

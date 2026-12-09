@@ -27,7 +27,12 @@ export default function AdminDashboardPage() {
     categoriesCount: 0,
     bannersCount: 0,
     ordersCount: 0,
+    allOrdersCount: 0,
     totalRevenue: 0,
+    todayRevenue: 0,
+    todayOrders: 0,
+    yesterdayRevenue: 0,
+    yesterdayOrders: 0,
     pendingOrdersCount: 0,
   });
 
@@ -207,16 +212,19 @@ export default function AdminDashboardPage() {
         <div className="p-5 bg-white border border-slate-200 rounded-lg shadow-sm">
           <div className="flex items-center justify-between text-slate-400 mb-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Total Orders
+              Verified Orders
             </span>
             <ShoppingBag className="w-5 h-5 text-gold" />
           </div>
           <p className="text-2xl font-bold text-slate-900">{stats.ordersCount}</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">
+            Today (IST): {stats.todayOrders} • Yesterday: {stats.yesterdayOrders}
+          </p>
           <Link
             href="/admin/orders"
-            className="text-[11px] text-blue-600 hover:underline mt-2 inline-block font-medium"
+            className="text-[11px] text-blue-600 hover:underline mt-1.5 inline-block font-medium"
           >
-            Review orders →
+            Review orders ({stats.allOrdersCount} total) →
           </Link>
         </div>
 
@@ -231,8 +239,11 @@ export default function AdminDashboardPage() {
           <p className="text-2xl font-bold text-slate-900">
             ₹{stats.totalRevenue.toLocaleString("en-IN")}
           </p>
-          <span className="text-[11px] text-slate-400 mt-2 block">
-            Via Razorpay gateway
+          <span className="text-[10px] text-slate-500 mt-1 block">
+            Today (IST): ₹{stats.todayRevenue.toLocaleString("en-IN")}
+          </span>
+          <span className="text-[10px] text-slate-400 block">
+            Paid &amp; non-cancelled only
           </span>
         </div>
 

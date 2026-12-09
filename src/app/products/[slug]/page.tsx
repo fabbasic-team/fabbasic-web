@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import StoreLayout from "@/components/layout/StoreLayout";
@@ -7,8 +8,84 @@ import { getStoreSettings, getCategories, getProductBySlug } from "@/lib/data";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { Product } from "@/types";
 
+export const revalidate = 60;
+
 interface ProductPageProps {
   params: Promise<{ slug: string }>;
+}
+
+function optimizeOgImage(url?: string | null): string | null {
+  if (!url) return null;
+  // Optimize Cloudinary URLs for WhatsApp & Instagram previews (under 300KB, crisp JPG)
+  if (url.includes("res.cloudinary.com") && url.includes("/upload/")) {
+    return url.replace("/upload/", "/upload/c_limit,w_1000,q_auto:good,f_jpg/");
+  }
+  return url;
+}
+
+export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
+  const { slug } = await params;
+  const product = await getProductBySlug(slug);
+
+  if (!product) {
+    return {
+      title: "Fabric Not Found | FAB BASIC",
+    };
+  }
+
+  const unitLabel =
+    product.selling_unit === "per_metre"
+      ? "/ metre"
+      : product.selling_unit === "set"
+      ? "/ set"
+      : "/ piece";
+
+  // Always put is_primary image first in OG previews
+  const sortedImages = [...(product.images || [])].sort((a, b) => {
+    if (a.is_primary && !b.is_primary) return -1;
+    if (!a.is_primary && b.is_primary) return 1;
+    return (a.display_order || 0) - (b.display_order || 0);
+  });
+
+  const ogImages = sortedImages
+    .map((img) => optimizeOgImage(img.image_url))
+    .filter((u): u is string => Boolean(u))
+    .slice(0, 4)
+    .map((url) => ({
+      url,
+      width: 1000,
+      height: 1250,
+      alt: product.title,
+    }));
+
+  const priceText = `₹${Number(product.price).toLocaleString("en-IN")} ${unitLabel}`;
+  const description = [
+    priceText,
+    product.fabric_composition,
+    product.fabric_width ? `Width: ${product.fabric_width}` : null,
+    product.description,
+  ]
+    .filter(Boolean)
+    .join(" • ")
+    .slice(0, 160);
+
+  return {
+    title: `${product.title} (${priceText}) | FAB BASIC`,
+    description,
+    openGraph: {
+      title: `${product.title} — ${priceText}`,
+      description,
+      type: "website",
+      siteName: "FAB BASIC",
+      images: ogImages,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${product.title} — ${priceText}`,
+      description,
+      images: ogImages.map((i) => i.url),
+    },
+  };
 }
 
 export default async function ProductDetailPage({ params }: ProductPageProps) {
@@ -64,7 +141,10 @@ export default async function ProductDetailPage({ params }: ProductPageProps) {
           </nav>
 
           {/* Interactive Fabric Showcase View */}
-          <ProductDetailView product={product} />
+          <ProductDetailView
+            product={product}
+            freeShippingThreshold={Number(settings.free_shipping_threshold ?? 2999)}
+          />
 
           {/* Related Fabrics */}
           {relatedProducts.length > 0 && (

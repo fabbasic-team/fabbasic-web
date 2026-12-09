@@ -1,14 +1,16 @@
-import Link from "next/link";
+import { Suspense } from "react";
 import StoreLayout from "@/components/layout/StoreLayout";
 import CategoryGrid from "@/components/home/CategoryGrid";
-import ProductCard from "@/components/product/ProductCard";
 import { getStoreSettings, getCategories, getLatestProducts } from "@/lib/data";
+import CollectionsProductGrid from "./CollectionsProductGrid";
+
+export const revalidate = 60;
 
 export default async function CollectionsIndexPage() {
   const [settings, categories, products] = await Promise.all([
     getStoreSettings(),
     getCategories(),
-    getLatestProducts(24),
+    getLatestProducts(50),
   ]);
 
   return (
@@ -32,16 +34,9 @@ export default async function CollectionsIndexPage() {
           <CategoryGrid categories={categories} />
 
           {products.length > 0 && (
-            <div className="mt-16 pt-16 border-t border-beige-border">
-              <h2 className="text-2xl sm:text-3xl font-serif text-navy font-light mb-8">
-                Featured Fabric Selections
-              </h2>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-                {products.map((p) => (
-                  <ProductCard key={p.id} product={p} />
-                ))}
-              </div>
-            </div>
+            <Suspense fallback={null}>
+              <CollectionsProductGrid products={products} />
+            </Suspense>
           )}
 
         </div>

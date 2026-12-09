@@ -1,7 +1,9 @@
-import Link from "next/link";
 import { Mail, Phone, MapPin, MessageCircle } from "lucide-react";
 import StoreLayout from "@/components/layout/StoreLayout";
 import { getStoreSettings, getCategories } from "@/lib/data";
+import ContactForm from "./ContactForm";
+
+export const revalidate = 300;
 
 export default async function ContactPage() {
   const [settings, categories] = await Promise.all([
@@ -68,63 +70,19 @@ export default async function ContactPage() {
                     href={`https://wa.me/${settings.whatsapp_number.replace(/\D/g, "")}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full py-3 bg-[#25D366] hover:bg-[#1EBE5D] text-white text-xs uppercase tracking-luxury font-bold rounded flex items-center justify-center gap-2 transition-colors shadow"
+                    className="inline-flex items-center gap-2 text-xs text-navy hover:text-gold font-medium transition-colors"
                   >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>Chat on WhatsApp</span>
+                    <MessageCircle className="w-4 h-4 text-gold" />
+                    <span>Need quick fabric advice? Message our WhatsApp Concierge →</span>
                   </a>
                 </div>
               )}
             </div>
 
-            {/* Quick Inquiry Form */}
+            {/* Live Brevo Inquiry Form */}
             <div className="p-8 bg-white border border-beige-border rounded-sm shadow-sm space-y-4">
               <h2 className="text-xl font-serif text-navy">Send an Inquiry</h2>
-
-              <form className="space-y-4 text-xs">
-                <div>
-                  <label className="block uppercase tracking-subtle font-medium text-charcoal mb-1">
-                    Your Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter your name"
-                    className="w-full px-3.5 py-2.5 bg-ivory border border-beige-border rounded focus:outline-none focus:border-gold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block uppercase tracking-subtle font-medium text-charcoal mb-1">
-                    Email Address
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="name@example.com"
-                    className="w-full px-3.5 py-2.5 bg-ivory border border-beige-border rounded focus:outline-none focus:border-gold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block uppercase tracking-subtle font-medium text-charcoal mb-1">
-                    Message / Tailoring Query
-                  </label>
-                  <textarea
-                    rows={4}
-                    required
-                    placeholder="Tell us about the garment you are planning to tailor..."
-                    className="w-full px-3.5 py-2.5 bg-ivory border border-beige-border rounded focus:outline-none focus:border-gold"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-navy hover:bg-navy-deep text-ivory uppercase tracking-luxury font-semibold rounded shadow transition-colors"
-                >
-                  Submit Inquiry
-                </button>
-              </form>
+              <ContactForm />
             </div>
 
           </div>

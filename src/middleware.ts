@@ -4,29 +4,23 @@ import { verifyAdminSession } from "@/utils/auth";
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Protect admin routes
-  if (pathname.startsWith("/admin")) {
-    // Allow login page and admin auth api
-    if (pathname === "/admin/login" || pathname === "/api/admin/login") {
-      return NextResponse.next();
-    }
+  if (pathname === "/admin/login") {
+    return NextResponse.next();
+  }
 
-    const adminToken = request.cookies.get("fab_admin_session")?.value;
-    const session = await verifyAdminSession(adminToken);
+  const adminToken = request.cookies.get("fab_admin_session")?.value;
+  const session = await verifyAdminSession(adminToken);
 
-    if (!session) {
-      const loginUrl = new URL("/admin/login", request.url);
-      loginUrl.searchParams.set("from", pathname);
-      return NextResponse.redirect(loginUrl);
-    }
+  if (!session) {
+    const loginUrl = new URL("/admin/login", request.url);
+    loginUrl.searchParams.set("from", pathname);
+    return NextResponse.redirect(loginUrl);
   }
 
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: [
-    "/admin/:path*",
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
-  ],
+  // Strictly protect Admin routes only — never invoke auth middleware on public pages or static assets
+  matcher: ["/admin/:path*"],
 };

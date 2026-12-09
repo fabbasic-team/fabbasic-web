@@ -97,6 +97,11 @@ export default function Footer({ settings, categories }: FooterProps) {
             </h3>
             <ul className="space-y-2.5 text-sm">
               <li>
+                <Link href="/track-order" className="hover:text-gold transition-colors">
+                  Track Your Order
+                </Link>
+              </li>
+              <li>
                 <Link href="/policies/shipping" className="hover:text-gold transition-colors">
                   Shipping &amp; Delivery
                 </Link>

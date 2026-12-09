@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Script from "next/script";
-import { ShieldCheck, Lock, ArrowLeft, Loader2, CheckCircle2 } from "lucide-react";
+import { ShieldCheck, Lock, Loader2, AlertCircle } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { ShippingAddress } from "@/types";
 
@@ -20,6 +20,8 @@ export default function CheckoutPage() {
   const { cart, subtotal, clearCart } = useCart();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [freeShippingThreshold, setFreeShippingThreshold] = useState(2999);
+  const [standardShippingFee, setStandardShippingFee] = useState(199);
 
   const [address, setAddress] = useState<ShippingAddress>({
     fullName: "",
@@ -33,9 +35,25 @@ export default function CheckoutPage() {
     country: "India",
   });
 
-  const freeShippingThreshold = 2999;
-  const shippingFee = subtotal >= freeShippingThreshold || subtotal === 0 ? 0 : 199;
-  const finalTotal = subtotal + shippingFee;
+  useEffect(() => {
+    fetch("/api/settings/public")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          if (typeof data.free_shipping_threshold === "number") {
+            setFreeShippingThreshold(data.free_shipping_threshold);
+          }
+          if (typeof data.standard_shipping_fee === "number") {
+            setStandardShippingFee(data.standard_shipping_fee);
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const shippingFee =
+    subtotal >= freeShippingThreshold || subtotal === 0 ? 0 : standardShippingFee;
+  const finalTotal = Number((subtotal + shippingFee).toFixed(2));
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setAddress({ ...address, [e.target.name]: e.target.value });
@@ -49,14 +67,13 @@ export default function CheckoutPage() {
     setError(null);
 
     try {
-      // 1. Create order on server
+      // 1. Create order on server (prices, stock & shipping computed server-side)
       const res = await fetch("/api/orders/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           customer: address,
           items: cart,
-          shippingFee,
         }),
       });
 
@@ -65,42 +82,67 @@ export default function CheckoutPage() {
         throw new Error(orderData.error || "Failed to initialize order");
       }
 
-      const { orderNumber, razorpayOrderId, razorpayKeyId } = orderData;
+      const { orderNumber, razorpayOrderId, razorpayKeyId, amountPaise } = orderData;
 
-      // 2. If Razorpay keys are active and order ID is returned, open Razorpay Checkout
+      // 2. Open Razorpay Checkout when active
       if (razorpayOrderId && window.Razorpay && razorpayKeyId) {
+        let paymentHandled = false;
+
         const options = {
           key: razorpayKeyId,
-          amount: Math.round(finalTotal * 100),
+          amount: amountPaise || Math.round(finalTotal * 100),
           currency: "INR",
           name: "FAB BASIC",
           description: `Order #${orderNumber} — Fabric Tailoring Cuts`,
-          image: "/fab-basic-logo.png",
+          image: "/fab_basic_logo_transparent.png",
           order_id: razorpayOrderId,
           handler: async function (response: any) {
-            // Verify payment on server
-            const verifyRes = await fetch("/api/orders/verify", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                orderNumber,
-                razorpayOrderId: response.razorpay_order_id,
-                razorpayPaymentId: response.razorpay_payment_id,
-                razorpaySignature: response.razorpay_signature,
-              }),
-            });
+            paymentHandled = true;
+            try {
+              const verifyRes = await fetch("/api/orders/verify", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  orderNumber,
+                  razorpayOrderId: response.razorpay_order_id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                  razorpaySignature: response.razorpay_signature,
+                }),
+              });
 
-            if (verifyRes.ok) {
-              clearCart();
-              router.push(`/order-success?order=${orderNumber}`);
-            } else {
-              router.push(`/order-success?order=${orderNumber}&status=pending_verification`);
+              if (verifyRes.ok) {
+                clearCart();
+                router.push(`/order-success?order=${encodeURIComponent(orderNumber)}`);
+              } else {
+                // Keep order status honest: OrderSuccessClient will re-check live status
+                router.push(
+                  `/order-success?order=${encodeURIComponent(orderNumber)}&recheck=1`
+                );
+              }
+            } catch {
+              router.push(
+                `/order-success?order=${encodeURIComponent(orderNumber)}&recheck=1`
+              );
             }
+          },
+          modal: {
+            ondismiss: function () {
+              if (!paymentHandled) {
+                // Layer 2 UPI dropout recovery: customer may have paid in UPI app and closed modal
+                setLoading(false);
+                router.push(
+                  `/order-success?order=${encodeURIComponent(orderNumber)}&recheck=1`
+                );
+              }
+            },
           },
           prefill: {
             name: address.fullName,
             email: address.email,
             contact: address.phone,
+          },
+          notes: {
+            order_number: orderNumber,
           },
           theme: {
             color: "#101B35",
@@ -108,15 +150,38 @@ export default function CheckoutPage() {
         };
 
         const rzp = new window.Razorpay(options);
-        rzp.on("payment.failed", function (response: any) {
-          setError(`Payment failed: ${response.error.description}`);
+        rzp.on("payment.failed", async function (response: any) {
+          paymentHandled = true;
+          const failReason =
+            response?.error?.description ||
+            response?.error?.reason ||
+            "Payment failed at gateway";
+
+          // Persist payment_status = 'failed' in DB
+          try {
+            await fetch("/api/orders/fail", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                orderNumber,
+                razorpayOrderId,
+                reason: failReason,
+              }),
+            });
+          } catch {}
+
+          setError(`Payment failed: ${failReason}. You can retry payment safely.`);
           setLoading(false);
+          router.push(`/order-success?order=${encodeURIComponent(orderNumber)}`);
         });
+
         rzp.open();
+      } else if (razorpayOrderId && !window.Razorpay) {
+        setError("Razorpay checkout script is still loading. Please click Proceed again.");
+        setLoading(false);
       } else {
-        // Fallback demo order placement when Razorpay keys are in testing mode
-        clearCart();
-        router.push(`/order-success?order=${orderNumber}`);
+        // Gateway not configured — route to honest Order Status page (shows Payment Pending, never Confirmed)
+        router.push(`/order-success?order=${encodeURIComponent(orderNumber)}`);
       }
     } catch (err: any) {
       console.error(err);
@@ -146,14 +211,14 @@ export default function CheckoutPage() {
 
   return (
     <>
-      <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
+      <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="afterInteractive" />
 
       <div className="min-h-screen bg-ivory py-10 sm:py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           
           {/* Top Brand Bar */}
-          <div className="flex items-center justify-between pb-8 mb-8 border-b border-beige-border">
-            <Link href="/" className="relative w-44 h-12 block">
+          <div className="flex items-center justify-between pb-8 mb-8 border-b border-beige-border gap-4">
+            <Link href="/" className="relative w-40 sm:w-44 h-12 block">
               <Image
                 src="/fab_basic_logo_transparent.png"
                 alt="FAB BASIC"
@@ -162,7 +227,7 @@ export default function CheckoutPage() {
               />
             </Link>
             <div className="flex items-center gap-2 text-xs text-charcoal">
-              <Lock className="w-3.5 h-3.5 text-gold" />
+              <Lock className="w-3.5 h-3.5 text-gold flex-shrink-0" />
               <span>256-Bit SSL Encrypted Bespoke Checkout</span>
             </div>
           </div>
@@ -185,8 +250,9 @@ export default function CheckoutPage() {
                   </div>
 
                   {error && (
-                    <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded">
-                      {error}
+                    <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      <span>{error}</span>
                     </div>
                   )}
 
@@ -305,6 +371,8 @@ export default function CheckoutPage() {
                         value={address.postalCode}
                         onChange={handleInputChange}
                         required
+                        pattern="[0-9]{6}"
+                        title="Enter a valid 6-digit Indian PIN code"
                         placeholder="400001"
                         className="w-full px-4 py-2.5 bg-ivory border border-beige-border text-navy text-sm rounded focus:outline-none focus:border-gold"
                       />
@@ -354,38 +422,57 @@ export default function CheckoutPage() {
                 </h3>
 
                 <div className="divide-y divide-beige-border max-h-[350px] overflow-y-auto space-y-3">
-                  {cart.map((item) => (
-                    <div key={item.id} className="pt-3 flex gap-4">
-                      <div className="relative w-16 h-20 bg-beige-subtle flex-shrink-0 overflow-hidden border border-beige-border rounded flex items-center justify-center">
-                        {item.image ? (
-                          <Image
-                            src={item.image}
-                            alt={item.title}
-                            fill
-                            className="object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-navy/5 flex items-center justify-center text-xs font-serif text-navy/40">
-                            FB
-                          </div>
-                        )}
+                  {cart.map((item) => {
+                    const unitWord =
+                      item.sellingUnit === "per_metre"
+                        ? "metres"
+                        : item.sellingUnit === "set"
+                        ? item.quantity === 1
+                          ? "set"
+                          : "sets"
+                        : item.quantity === 1
+                        ? "piece"
+                        : "pieces";
+
+                    return (
+                      <div key={item.id} className="pt-3 flex gap-4">
+                        <div className="relative w-16 h-20 bg-beige-subtle flex-shrink-0 overflow-hidden border border-beige-border rounded flex items-center justify-center">
+                          {item.image ? (
+                            <Image
+                              src={item.image}
+                              alt={item.title}
+                              fill
+                              className="object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-navy/5 flex items-center justify-center text-xs font-serif text-navy/40">
+                              FB
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex-1 text-xs">
+                          <p className="font-medium text-navy line-clamp-1">{item.title}</p>
+                          {item.colorName && (
+                            <p className="text-[11px] text-charcoal/70 mt-0.5">
+                              Color: {item.colorName}
+                              {item.width ? ` • ${item.width}` : ""}
+                            </p>
+                          )}
+                          <p className="text-charcoal/70 text-[11px] mt-0.5">
+                            {item.quantity} {unitWord} @ ₹{item.price.toLocaleString("en-IN")}
+                          </p>
+                          <p className="font-semibold text-navy mt-1">
+                            ₹{(item.price * item.quantity).toLocaleString("en-IN")}
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex-1 text-xs">
-                        <p className="font-medium text-navy line-clamp-1">{item.title}</p>
-                        <p className="text-charcoal/70 text-[11px] mt-0.5">
-                          {item.quantity} {item.sellingUnit === "per_metre" ? "metres" : "pieces"} @ ₹{item.price.toLocaleString("en-IN")}
-                        </p>
-                        <p className="font-semibold text-navy mt-1">
-                          ₹{(item.price * item.quantity).toLocaleString("en-IN")}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="border-t border-beige-border pt-4 space-y-2 text-xs text-charcoal">
                   <div className="flex justify-between">
-                    <span>Fabric Subtotal</span>
+                    <span>Items Subtotal</span>
                     <span className="font-medium text-navy">₹{subtotal.toLocaleString("en-IN")}</span>
                   </div>
                   <div className="flex justify-between">
@@ -394,7 +481,7 @@ export default function CheckoutPage() {
                       {shippingFee === 0 ? (
                         <span className="text-gold font-bold">Complimentary</span>
                       ) : (
-                        `₹${shippingFee}`
+                        `₹${shippingFee.toLocaleString("en-IN")}`
                       )}
                     </span>
                   </div>

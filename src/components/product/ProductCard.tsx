@@ -21,6 +21,7 @@ export default function ProductCard({ product }: ProductCardProps) {
     product.images?.[0]?.image_url;
 
   const isFavorited = isInWishlist(product.id);
+  const isOutOfStock = !product.is_in_stock || Number(product.stock_qty) <= 0;
 
   const isPerMetre = product.selling_unit === "per_metre";
   const isSet = product.selling_unit === "set";
@@ -29,6 +30,8 @@ export default function ProductCard({ product }: ProductCardProps) {
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isOutOfStock) return;
+
     addToCart({
       id: `${product.id}-${product.min_order_qty}`,
       productId: product.id,
@@ -64,7 +67,9 @@ export default function ProductCard({ product }: ProductCardProps) {
             src={primaryImage}
             alt={product.title}
             fill
-            className="object-cover object-center group-hover:scale-105 transition-transform duration-700 ease-out"
+            className={`object-cover object-center transition-transform duration-700 ease-out ${
+              isOutOfStock ? "grayscale-[35%] opacity-80" : "group-hover:scale-105"
+            }`}
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
           />
         ) : (
@@ -84,10 +89,19 @@ export default function ProductCard({ product }: ProductCardProps) {
           </div>
         )}
 
+        {/* Unmistakable Frosted Out-of-Stock Overlay */}
+        {isOutOfStock && (
+          <div className="absolute inset-0 z-10 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-3">
+            <span className="px-3.5 py-1.5 bg-navy-deep/95 text-ivory text-[10px] sm:text-xs font-bold uppercase tracking-luxury rounded-full border border-gold/40 shadow-lg">
+              OUT OF STOCK
+            </span>
+          </div>
+        )}
+
         {/* Wishlist Button */}
         <button
           onClick={handleWishlistClick}
-          className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-all duration-200 ${
+          className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-20 w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-all duration-200 ${
             isFavorited
               ? "bg-navy text-gold shadow-md"
               : "bg-white/90 hover:bg-white text-navy backdrop-blur-sm shadow-sm"
@@ -99,38 +113,40 @@ export default function ProductCard({ product }: ProductCardProps) {
           />
         </button>
 
-        {/* Exclusive or Featured Tag - Refined Luxury Badge */}
-        {product.is_exclusive && (
+        {/* Exclusive or Featured Tag */}
+        {!isOutOfStock && product.is_exclusive && (
           <span className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 bg-navy/90 backdrop-blur-xs text-gold text-[9px] tracking-luxury uppercase px-2.5 py-1 font-bold shadow-sm border border-gold/30 rounded-xs">
             Bespoke Luxury
           </span>
         )}
-        {!product.is_exclusive && product.compare_at_price && product.compare_at_price > product.price && (
+        {!isOutOfStock && !product.is_exclusive && product.compare_at_price && product.compare_at_price > product.price && (
           <span className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 bg-navy/90 backdrop-blur-xs text-gold text-[9px] tracking-luxury uppercase px-2.5 py-1 font-bold shadow-sm border border-gold/30 rounded-xs">
             Privilege Offer
           </span>
         )}
 
         {/* Metre Cut Specification Indicator */}
-        {isPerMetre && (
+        {!isOutOfStock && isPerMetre && (
           <span className="absolute bottom-2 left-2 bg-navy-deep/90 backdrop-blur-xs text-ivory text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-xs font-mono border border-gold/30 shadow-sm">
             Min cut: {product.min_order_qty}m
           </span>
         )}
 
-        {/* Quick Add Overlay on hover (Desktop) */}
-        <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-navy-deep/90 via-navy-deep/50 to-transparent translate-y-full group-hover:translate-y-0 transition-transform duration-300 hidden sm:flex justify-center">
-          <button
-            onClick={handleQuickAdd}
-            className="w-full py-2 bg-gold hover:bg-gold-hover text-navy text-xs uppercase tracking-luxury font-semibold transition-colors flex items-center justify-center gap-2 shadow-md"
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>
-              Add to Bag ({product.min_order_qty}
-              {isPerMetre ? "m" : isSet ? " set" : " pc"})
-            </span>
-          </button>
-        </div>
+        {/* Quick Add Overlay on hover (Desktop, In-Stock Only) */}
+        {!isOutOfStock && (
+          <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-navy-deep/90 via-navy-deep/50 to-transparent translate-y-full group-hover:translate-y-0 transition-transform duration-300 hidden sm:flex justify-center">
+            <button
+              onClick={handleQuickAdd}
+              className="w-full py-2 bg-gold hover:bg-gold-hover text-navy text-xs uppercase tracking-luxury font-semibold transition-colors flex items-center justify-center gap-2 shadow-md"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>
+                Add to Bag ({product.min_order_qty}
+                {isPerMetre ? "m" : isSet ? " set" : " pc"})
+              </span>
+            </button>
+          </div>
+        )}
       </Link>
 
       {/* Product Information */}
@@ -179,21 +195,31 @@ export default function ProductCard({ product }: ProductCardProps) {
             )}
           </div>
 
-          {/* Mobile Quick Add Pill */}
+          {/* Mobile Quick Add Pill (In-Stock Only) */}
           <div className="sm:hidden">
-            <button
-              onClick={handleQuickAdd}
-              className="px-2 py-1 bg-navy text-gold text-[10px] uppercase font-bold tracking-wider rounded-xs flex items-center gap-1 shadow-xs"
-              aria-label="Add to Bag"
-            >
-              <ShoppingBag className="w-3 h-3" />
-              <span>Add</span>
-            </button>
+            {isOutOfStock ? (
+              <span className="text-[10px] text-red-600 uppercase font-bold tracking-wider">
+                Sold Out
+              </span>
+            ) : (
+              <button
+                onClick={handleQuickAdd}
+                className="px-2 py-1 bg-navy text-gold text-[10px] uppercase font-bold tracking-wider rounded-xs flex items-center gap-1 shadow-xs"
+                aria-label="Add to Bag"
+              >
+                <ShoppingBag className="w-3 h-3" />
+                <span>Add</span>
+              </button>
+            )}
           </div>
 
           {/* Desktop Stock State */}
-          <span className="hidden sm:inline-block text-[10px] text-charcoal/70 uppercase tracking-subtle font-medium">
-            {product.stock_qty > 0 ? "In Stock" : "Tailor On Order"}
+          <span
+            className={`hidden sm:inline-block text-[10px] uppercase tracking-subtle font-semibold ${
+              isOutOfStock ? "text-red-600" : "text-charcoal/70"
+            }`}
+          >
+            {isOutOfStock ? "Out of Stock" : "In Stock"}
           </span>
         </div>
       </div>

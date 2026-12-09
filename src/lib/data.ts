@@ -113,8 +113,16 @@ export async function getStoreSettings(): Promise<StoreSettings> {
       }
     }
 
+    // Strip sensitive gateway/email keys before passing settings to public RSC/client props
+    const {
+      brevo_api_key: _brevo,
+      razorpay_key_id: _rzpId,
+      razorpay_key_secret: _rzpSec,
+      ...publicSettings
+    } = data as any;
+
     return {
-      ...data,
+      ...publicSettings,
       editorial_feature: editorialFeature,
       exclusive_feature: exclusiveFeature,
     } as StoreSettings;

@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
         images:product_images(*)
       `)
       .in("id", ids)
-      .eq("is_active", true);
+      .eq("is_published", true);
 
     if (error) {
       console.error("Error fetching wishlist products:", error);

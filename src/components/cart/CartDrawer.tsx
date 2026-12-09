@@ -6,7 +6,11 @@ import Image from "next/image";
 import { X, Trash2, Plus, Minus, ShoppingBag, ArrowRight } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 
-export default function CartDrawer() {
+export default function CartDrawer({
+  freeShippingThreshold = 2999,
+}: {
+  freeShippingThreshold?: number;
+}) {
   const {
     cart,
     isOpen,
@@ -19,7 +23,7 @@ export default function CartDrawer() {
 
   if (!isOpen) return null;
 
-  const FREE_SHIPPING_THRESHOLD = 2999;
+  const FREE_SHIPPING_THRESHOLD = freeShippingThreshold;
   const remainingForFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
   const freeShippingProgress = Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100);
 
@@ -89,7 +93,12 @@ export default function CartDrawer() {
             </div>
           ) : (
             cart.map((item) => {
-              const unitText = item.sellingUnit === "per_metre" ? "m" : "pc";
+              const unitText =
+                item.sellingUnit === "per_metre"
+                  ? "m"
+                  : item.sellingUnit === "set"
+                  ? "set"
+                  : "pc";
               return (
                 <div
                   key={item.id}
@@ -140,7 +149,12 @@ export default function CartDrawer() {
                       <p className="text-xs font-semibold text-navy mt-1">
                         ₹{item.price.toLocaleString("en-IN")}{" "}
                         <span className="text-[10px] text-charcoal/70 font-normal">
-                          /{item.sellingUnit === "per_metre" ? "metre" : "unit"}
+                          /
+                          {item.sellingUnit === "per_metre"
+                            ? "metre"
+                            : item.sellingUnit === "set"
+                            ? "set"
+                            : "unit"}
                         </span>
                       </p>
                     </div>

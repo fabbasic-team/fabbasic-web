@@ -49,18 +49,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const closeCart = () => setIsOpen(false);
 
   const addToCart = (item: CartItem) => {
+    if (item.maxStock <= 0) {
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((i) => i.productId === item.productId);
       if (existing) {
-        const newQty = Math.min(
-          existing.quantity + item.quantity,
-          item.maxStock > 0 ? item.maxStock : 999
-        );
+        const newQty = Math.min(existing.quantity + item.quantity, item.maxStock);
         return prev.map((i) =>
           i.productId === item.productId ? { ...i, quantity: newQty } : i
         );
       }
-      return [...prev, item];
+      return [...prev, { ...item, quantity: Math.min(item.quantity, item.maxStock) }];
     });
     setIsOpen(true);
   };

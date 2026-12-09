@@ -36,7 +36,7 @@ export default function StoreLayout({ children, settings, categories }: StoreLay
       <Footer settings={settings} categories={categories} />
 
       {/* Slide-Out Shopping Bag Drawer */}
-      <CartDrawer />
+      <CartDrawer freeShippingThreshold={Number(settings.free_shipping_threshold ?? 2999)} />
 
       {/* Search Overlay Modal */}
       <SearchModal

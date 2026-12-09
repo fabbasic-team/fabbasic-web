@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Heart,
@@ -21,17 +20,27 @@ import { useWishlist } from "@/context/WishlistContext";
 
 interface ProductDetailViewProps {
   product: Product;
+  freeShippingThreshold?: number;
 }
 
-export default function ProductDetailView({ product }: ProductDetailViewProps) {
+export default function ProductDetailView({
+  product,
+  freeShippingThreshold = 2999,
+}: ProductDetailViewProps) {
   const router = useRouter();
-  const { addToCart, openCart } = useCart();
+  const { addToCart, closeCart } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
 
-  const images =
-    product.images && product.images.length > 0
-      ? product.images.map((img) => img.image_url)
-      : [];
+  // Always order primary image first
+  const images = useMemo(() => {
+    if (!product.images || product.images.length === 0) return [];
+    const sorted = [...product.images].sort((a, b) => {
+      if (a.is_primary && !b.is_primary) return -1;
+      if (!a.is_primary && b.is_primary) return 1;
+      return (a.display_order || 0) - (b.display_order || 0);
+    });
+    return sorted.map((img) => img.image_url);
+  }, [product.images]);
 
   const [selectedImage, setSelectedImage] = useState<string | null>(
     images[0] || null
@@ -40,18 +49,26 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
   const [addedAnimation, setAddedAnimation] = useState(false);
 
   const isFavorited = isInWishlist(product.id);
+  const isOutOfStock = !product.is_in_stock || Number(product.stock_qty) <= 0;
   const isPerMetre = product.selling_unit === "per_metre";
+  const isSet = product.selling_unit === "set";
   const step = product.qty_step || (isPerMetre ? 0.5 : 1);
   const minQty = product.min_order_qty || 1;
 
+  const perUnitText = isPerMetre ? "per metre" : isSet ? "per set" : "per piece";
+  const qtyShortUnit = isPerMetre ? "m" : isSet ? (quantity === 1 ? "set" : "sets") : (quantity === 1 ? "pc" : "pcs");
+  const qtyFullUnit = isPerMetre ? "Metres" : isSet ? (quantity === 1 ? "Set" : "Sets") : (quantity === 1 ? "Piece" : "Pieces");
+
   const handleQuantityChange = (delta: number) => {
+    if (isOutOfStock) return;
     const newQty = Number((quantity + delta).toFixed(2));
-    if (newQty >= minQty && (product.stock_qty <= 0 || newQty <= product.stock_qty)) {
+    if (newQty >= minQty && newQty <= Number(product.stock_qty)) {
       setQuantity(newQty);
     }
   };
 
   const handleAddToCart = () => {
+    if (isOutOfStock) return;
     addToCart({
       id: `${product.id}-${quantity}`,
       productId: product.id,
@@ -60,7 +77,7 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
       price: product.price,
       sellingUnit: product.selling_unit,
       quantity,
-      image: selectedImage || "",
+      image: selectedImage || images[0] || "",
       brand: product.brand || undefined,
       composition: product.fabric_composition || undefined,
       width: product.fabric_width || undefined,
@@ -74,8 +91,9 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
   };
 
   const handleBuyNow = () => {
+    if (isOutOfStock) return;
     handleAddToCart();
-    openCart();
+    closeCart();
     router.push("/checkout");
   };
 
@@ -94,7 +112,9 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
               alt={product.title}
               fill
               priority
-              className="object-cover object-center group-hover:scale-105 transition-transform duration-700 ease-out"
+              className={`object-cover object-center transition-transform duration-700 ease-out ${
+                isOutOfStock ? "grayscale-[35%] opacity-80" : "group-hover:scale-105"
+              }`}
               sizes="(max-width: 1024px) 100vw, 60vw"
             />
           ) : (
@@ -114,8 +134,17 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
             </div>
           )}
 
+          {/* Unmistakable Frosted Out-of-Stock Overlay */}
+          {isOutOfStock && (
+            <div className="absolute inset-0 z-10 bg-white/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+              <span className="px-5 py-2 bg-navy-deep/95 text-ivory text-xs sm:text-sm font-bold uppercase tracking-luxury rounded-full border border-gold/40 shadow-xl">
+                OUT OF STOCK
+              </span>
+            </div>
+          )}
+
           {/* Exclusive Badge */}
-          {product.is_exclusive && (
+          {!isOutOfStock && product.is_exclusive && (
             <span className="absolute top-4 left-4 bg-navy text-gold text-xs tracking-luxury uppercase px-3 py-1 font-semibold shadow-md">
               Exclusive Suiting
             </span>
@@ -124,7 +153,7 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
           {/* Wishlist Button */}
           <button
             onClick={() => toggleWishlist(product.id)}
-            className={`absolute top-4 right-4 z-10 w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 ${
+            className={`absolute top-4 right-4 z-20 w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 ${
               isFavorited
                 ? "bg-navy text-gold shadow-lg"
                 : "bg-white/90 hover:bg-white text-navy backdrop-blur-sm shadow-md"
@@ -139,19 +168,19 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
 
         {/* Thumbnail Selector (if multiple images) */}
         {images.length > 1 && (
-          <div className="flex gap-3 overflow-x-auto pb-2">
-            {images.map((img, idx) => (
+          <div className="flex items-center gap-3 overflow-x-auto pb-1 no-scrollbar">
+            {images.map((url, idx) => (
               <button
                 key={idx}
-                onClick={() => setSelectedImage(img)}
-                className={`relative w-20 h-24 flex-shrink-0 border-2 overflow-hidden rounded-sm transition-all ${
-                  selectedImage === img
+                onClick={() => setSelectedImage(url)}
+                className={`relative w-20 h-24 rounded-xs overflow-hidden border-2 flex-shrink-0 transition-all ${
+                  selectedImage === url
                     ? "border-gold shadow-md"
-                    : "border-beige-border hover:border-charcoal/40 opacity-70 hover:opacity-100"
+                    : "border-beige-border hover:border-navy/40 opacity-80 hover:opacity-100"
                 }`}
               >
                 <Image
-                  src={img}
+                  src={url}
                   alt={`${product.title} view ${idx + 1}`}
                   fill
                   className="object-cover"
@@ -179,9 +208,7 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
             <span className="text-2xl sm:text-3xl font-semibold text-navy">
               ₹{Number(product.price).toLocaleString("en-IN")}
             </span>
-            <span className="text-sm text-charcoal/80">
-              {isPerMetre ? "per metre" : "per piece"}
-            </span>
+            <span className="text-sm text-charcoal/80">{perUnitText}</span>
             {product.compare_at_price && product.compare_at_price > product.price && (
               <span className="text-sm text-charcoal/50 line-through">
                 ₹{Number(product.compare_at_price).toLocaleString("en-IN")}
@@ -252,10 +279,14 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
                 {isPerMetre ? "Custom Metre Length" : "Select Quantity"}
               </span>
             </label>
-            <span className="text-xs text-charcoal">
-              {product.stock_qty > 0
-                ? `${product.stock_qty} ${isPerMetre ? "metres" : "units"} in stock`
-                : "Bespoke order available"}
+            <span
+              className={`text-xs font-medium ${
+                isOutOfStock ? "text-red-600 font-semibold" : "text-charcoal"
+              }`}
+            >
+              {isOutOfStock
+                ? "Currently Out of Stock"
+                : `${product.stock_qty} ${isPerMetre ? "metres" : isSet ? "sets" : "units"} in stock`}
             </span>
           </div>
 
@@ -264,19 +295,19 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
               <button
                 type="button"
                 onClick={() => handleQuantityChange(-step)}
-                disabled={quantity <= minQty}
+                disabled={isOutOfStock || quantity <= minQty}
                 className="w-10 h-10 flex items-center justify-center text-navy hover:bg-beige-subtle transition-colors disabled:opacity-40"
                 aria-label="Decrease quantity"
               >
                 <Minus className="w-4 h-4" />
               </button>
               <div className="w-20 text-center font-semibold text-navy text-sm">
-                {quantity} {isPerMetre ? "m" : "pcs"}
+                {quantity} {qtyShortUnit}
               </div>
               <button
                 type="button"
                 onClick={() => handleQuantityChange(step)}
-                disabled={product.stock_qty > 0 && quantity >= product.stock_qty}
+                disabled={isOutOfStock || quantity >= Number(product.stock_qty)}
                 className="w-10 h-10 flex items-center justify-center text-navy hover:bg-beige-subtle transition-colors disabled:opacity-40"
                 aria-label="Increase quantity"
               >
@@ -302,38 +333,55 @@ export default function ProductDetailView({ product }: ProductDetailViewProps) {
 
         {/* Action Buttons */}
         <div className="space-y-3 pt-3">
-          <button
-            onClick={handleAddToCart}
-            className={`w-full py-4 bg-navy hover:bg-navy-deep text-ivory text-xs uppercase tracking-luxury font-semibold transition-all duration-300 flex items-center justify-center gap-3 rounded shadow-md ${
-              addedAnimation ? "bg-gold text-navy" : ""
-            }`}
-          >
-            {addedAnimation ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>Added to Shopping Bag</span>
-              </>
-            ) : (
-              <>
-                <ShoppingBag className="w-4 h-4 text-gold" />
-                <span>Add {quantity}{isPerMetre ? " Metres" : " Units"} to Bag — ₹{totalPrice.toLocaleString("en-IN")}</span>
-              </>
-            )}
-          </button>
+          {isOutOfStock ? (
+            <button
+              type="button"
+              disabled
+              className="w-full py-4 bg-slate-200 text-slate-500 text-xs uppercase tracking-luxury font-bold rounded cursor-not-allowed"
+            >
+              Out of Stock — Restocking Soon
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={handleAddToCart}
+                className={`w-full py-4 bg-navy hover:bg-navy-deep text-ivory text-xs uppercase tracking-luxury font-semibold transition-all duration-300 flex items-center justify-center gap-3 rounded shadow-md ${
+                  addedAnimation ? "bg-gold text-navy" : ""
+                }`}
+              >
+                {addedAnimation ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Added to Shopping Bag</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="w-4 h-4 text-gold" />
+                    <span>
+                      Add {quantity} {qtyFullUnit} to Bag — ₹{totalPrice.toLocaleString("en-IN")}
+                    </span>
+                  </>
+                )}
+              </button>
 
-          <button
-            onClick={handleBuyNow}
-            className="w-full py-3.5 bg-gold hover:bg-gold-hover text-navy text-xs uppercase tracking-luxury font-bold transition-all duration-200 rounded shadow"
-          >
-            Instant Bespoke Checkout
-          </button>
+              <button
+                onClick={handleBuyNow}
+                className="w-full py-3.5 bg-gold hover:bg-gold-hover text-navy text-xs uppercase tracking-luxury font-bold transition-all duration-200 rounded shadow"
+              >
+                Instant Bespoke Checkout
+              </button>
+            </>
+          )}
         </div>
 
         {/* Assurances */}
         <div className="border-t border-beige-border pt-5 space-y-3 text-xs text-charcoal">
           <div className="flex items-center gap-3">
             <Truck className="w-4 h-4 text-gold flex-shrink-0" />
-            <span>Complimentary insured shipping on orders above ₹2,999.</span>
+            <span>
+              Complimentary insured shipping on orders above ₹
+              {freeShippingThreshold.toLocaleString("en-IN")}.
+            </span>
           </div>
           <div className="flex items-center gap-3">
             <ShieldCheck className="w-4 h-4 text-gold flex-shrink-0" />
