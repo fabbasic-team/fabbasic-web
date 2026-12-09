@@ -188,7 +188,8 @@ export default function CartDrawer({
                               Number((item.quantity + item.qtyStep).toFixed(2))
                             )
                           }
-                          className="p-1 px-2 text-navy hover:bg-beige-subtle"
+                          disabled={item.maxStock > 0 && item.quantity >= item.maxStock}
+                          className="p-1 px-2 text-navy hover:bg-beige-subtle disabled:opacity-40"
                           aria-label="Increase quantity"
                         >
                           <Plus className="w-3 h-3" />

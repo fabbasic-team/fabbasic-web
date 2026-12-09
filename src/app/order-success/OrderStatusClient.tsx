@@ -15,6 +15,11 @@ import {
   Scissors,
   AlertTriangle,
 } from "lucide-react";
+import {
+  FULFILLMENT_TIMELINE,
+  getOrderStatusLabel,
+  getPaymentStatusLabel,
+} from "@/lib/order-status";
 
 interface TrackedItem {
   id: string;
@@ -51,16 +56,8 @@ interface TrackedOrder {
   items: TrackedItem[];
 }
 
-const TIMELINE_STEPS = [
-  { key: "placed", label: "Placed" },
-  { key: "confirmed", label: "Confirmed" },
-  { key: "processing", label: "Cutting & Prep" },
-  { key: "shipped", label: "Shipped" },
-  { key: "delivered", label: "Delivered" },
-] as const;
-
 function stepIndex(status: string): number {
-  const idx = TIMELINE_STEPS.findIndex((s) => s.key === status);
+  const idx = FULFILLMENT_TIMELINE.findIndex((s) => s.key === status);
   return idx >= 0 ? idx : 0;
 }
 
@@ -128,18 +125,25 @@ export default function OrderStatusClient({
     };
   }, [fetchOrder, order?.payment_status]);
 
-  // Gentle auto-poll while payment is pending (for UPI callback latency)
+  // Live auto-sync: every 5s while payment is pending (UPI callback), every 12s while active fulfillment
   useEffect(() => {
-    if (!order || order.payment_status !== "pending") return;
-    let attempts = 0;
+    if (!order) return;
+    if (order.order_status === "delivered" || order.order_status === "cancelled") return;
+    if (order.payment_status === "failed" || order.payment_status === "refunded") return;
+
+    const isPendingNow = order.payment_status === "pending";
+    const intervalMs = isPendingNow ? 5000 : 12000;
+    let polls = 0;
+
     const timer = setInterval(() => {
-      attempts++;
-      if (attempts > 8) {
+      polls++;
+      if (polls > 25) {
         clearInterval(timer);
         return;
       }
-      fetchOrder(true, true);
-    }, 6000);
+      fetchOrder(isPendingNow, true);
+    }, intervalMs);
+
     return () => clearInterval(timer);
   }, [order, fetchOrder]);
 
@@ -243,7 +247,7 @@ export default function OrderStatusClient({
               <CheckCircle2 className="w-10 h-10" />
             </div>
             <p className="text-xs uppercase tracking-luxury text-gold font-semibold">
-              PAYMENT VERIFIED • ORDER {order.order_status.toUpperCase()}
+              PAYMENT VERIFIED • {getOrderStatusLabel(order.order_status).toUpperCase()}
             </p>
             <h1 className="text-3xl sm:text-5xl font-serif text-navy font-light tracking-tight">
               Thank You, {order.customer_first_name}
@@ -302,7 +306,7 @@ export default function OrderStatusClient({
                   : "bg-amber-50 text-amber-700 border-amber-200"
               }`}
             >
-              Payment: {order.payment_status}
+              Payment: {getPaymentStatusLabel(order.payment_status)}
             </span>
 
             {/* Fulfillment Badge (only shown as active fulfillment when paid or cancelled) */}
@@ -314,7 +318,7 @@ export default function OrderStatusClient({
                     : "bg-navy/5 text-navy border-navy/20"
                 }`}
               >
-                Status: {order.order_status}
+                Status: {getOrderStatusLabel(order.order_status)}
               </span>
             )}
           </div>
@@ -324,7 +328,7 @@ export default function OrderStatusClient({
         {isPaid && !isCancelled && (
           <div className="py-2">
             <div className="grid grid-cols-5 gap-2">
-              {TIMELINE_STEPS.map((step, idx) => {
+              {FULFILLMENT_TIMELINE.map((step, idx) => {
                 const completed = idx <= currentStep;
                 return (
                   <div key={step.key} className="text-center space-y-2">

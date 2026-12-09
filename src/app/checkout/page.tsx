@@ -84,6 +84,21 @@ export default function CheckoutPage() {
 
       const { orderNumber, razorpayOrderId, razorpayKeyId, amountPaise } = orderData;
 
+      // Remember this order locally so customer can view it anytime under /track-order
+      try {
+        const key = "fab_basic_recent_orders";
+        const existing = JSON.parse(localStorage.getItem(key) || "[]");
+        const nextList = [
+          {
+            orderNumber,
+            total: orderData.amount ?? finalTotal,
+            createdAt: new Date().toISOString(),
+          },
+          ...(Array.isArray(existing) ? existing.filter((x: any) => x?.orderNumber !== orderNumber) : []),
+        ].slice(0, 10);
+        localStorage.setItem(key, JSON.stringify(nextList));
+      } catch {}
+
       // 2. Open Razorpay Checkout when active
       if (razorpayOrderId && window.Razorpay && razorpayKeyId) {
         let paymentHandled = false;

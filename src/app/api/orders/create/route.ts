@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { getRazorpayCredentials } from "@/lib/order-fulfillment";
 
+// Hold stock for 10 minutes during active pending checkouts so 2 customers cannot both buy the last 1 unit
+const CHECKOUT_RESERVATION_WINDOW_MS = 10 * 60 * 1000;
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -26,14 +29,39 @@ export async function POST(request: NextRequest) {
     const freeShippingThreshold = Number(storeSettings?.free_shipping_threshold ?? 2999);
     const standardShippingFee = Number(storeSettings?.standard_shipping_fee ?? 199);
 
-    // 2. Calculate and verify item prices & stock server-side
+    // 2. Fetch active pending reservations created in the last 10 minutes (1-stock / 2-customer protection!)
+    const reservationCutoff = new Date(
+      Date.now() - CHECKOUT_RESERVATION_WINDOW_MS
+    ).toISOString();
+
+    const { data: activePendingOrders } = await supabase
+      .from("orders")
+      .select("id, items:order_items(product_id, quantity)")
+      .eq("payment_status", "pending")
+      .neq("order_status", "cancelled")
+      .gte("created_at", reservationCutoff);
+
+    const reservedByProduct = new Map<string, number>();
+    for (const pendingOrder of activePendingOrders || []) {
+      const orderItems = (pendingOrder.items as Array<{ product_id: string | null; quantity: number }>) || [];
+      for (const oi of orderItems) {
+        if (!oi.product_id) continue;
+        const prev = reservedByProduct.get(oi.product_id) || 0;
+        reservedByProduct.set(oi.product_id, Number((prev + Number(oi.quantity)).toFixed(2)));
+      }
+    }
+
+    // 3. Calculate and verify item prices & effective available stock server-side
     let calculatedSubtotal = 0;
     const verifiedItems: any[] = [];
+    const requestedTotalsByProduct = new Map<string, number>();
 
     for (const item of items) {
       const { data: product } = await supabase
         .from("products")
-        .select("id, title, slug, price, selling_unit, stock_qty, is_in_stock, is_published, color_name, fabric_composition, fabric_width, brand, images:product_images(image_url, is_primary)")
+        .select(
+          "id, title, slug, price, selling_unit, stock_qty, is_in_stock, is_published, color_name, fabric_composition, fabric_width, brand, images:product_images(image_url, is_primary)"
+        )
         .eq("id", item.productId)
         .maybeSingle();
 
@@ -52,21 +80,29 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (!product.is_in_stock || Number(product.stock_qty) <= 0) {
+      const rawStock = Number(product.stock_qty);
+      if (!product.is_in_stock || rawStock <= 0) {
         return NextResponse.json(
           { error: `"${product.title}" is currently out of stock.` },
           { status: 409 }
         );
       }
 
-      if (qty > Number(product.stock_qty)) {
-        return NextResponse.json(
-          {
-            error: `Only ${product.stock_qty} ${product.selling_unit === "per_metre" ? "metres" : "units"} of "${product.title}" available in stock.`,
-          },
-          { status: 409 }
-        );
+      const alreadyInCart = requestedTotalsByProduct.get(product.id) || 0;
+      const cumulativeRequested = Number((alreadyInCart + qty).toFixed(2));
+      const reservedQty = reservedByProduct.get(product.id) || 0;
+      const effectiveAvailable = Math.max(0, Number((rawStock - reservedQty).toFixed(2)));
+
+      if (cumulativeRequested > effectiveAvailable) {
+        const unitLabel = product.selling_unit === "per_metre" ? "metres" : "units";
+        const msg =
+          effectiveAvailable === 0 && reservedQty > 0
+            ? `The last available stock of "${product.title}" is currently held in another active checkout. Please try again in a few minutes.`
+            : `Only ${effectiveAvailable} ${unitLabel} of "${product.title}" available right now.`;
+        return NextResponse.json({ error: msg }, { status: 409 });
       }
+
+      requestedTotalsByProduct.set(product.id, cumulativeRequested);
 
       const unitPrice = Number(product.price);
       const lineTotal = Number((unitPrice * qty).toFixed(2));
@@ -101,12 +137,12 @@ export async function POST(request: NextRequest) {
       calculatedSubtotal >= freeShippingThreshold ? 0 : standardShippingFee;
     const finalTotal = Number((calculatedSubtotal - discountAmount + finalShippingFee).toFixed(2));
 
-    // 3. Generate unique order number
+    // 4. Generate unique order number
     const timestamp = Date.now().toString().slice(-4);
     const random = Math.floor(1000 + Math.random() * 9000);
     const orderNumber = `FB-${new Date().getFullYear()}-${timestamp}${random}`;
 
-    // 4. Initiate Razorpay Order when credentials are configured
+    // 5. Initiate Razorpay Order when credentials are configured
     const { keyId: razorpayKeyId, keySecret: razorpayKeySecret, configured: rzpConfigured } =
       getRazorpayCredentials();
 
@@ -146,7 +182,7 @@ export async function POST(request: NextRequest) {
       razorpayOrderId = rzData.id;
     }
 
-    // 5. Save order to Supabase — NEVER mark unpaid order as 'confirmed'!
+    // 6. Save order to Supabase — NEVER mark unpaid order as 'confirmed'!
     const { data: orderRecord, error: orderError } = await supabase
       .from("orders")
       .insert([
@@ -176,7 +212,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 6. Save order items
+    // 7. Save order items
     const itemsToInsert = verifiedItems.map((item) => ({
       order_id: orderRecord.id,
       product_id: item.productId,

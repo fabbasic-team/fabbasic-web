@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyAdminSession } from "@/utils/auth";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { sendOrderStatusUpdateEmail } from "@/lib/email";
+import { fulfillPaidOrder, restoreOrderStock } from "@/lib/order-fulfillment";
+import { validateOrderStatusPair } from "@/lib/order-status";
 
 export async function GET(request: NextRequest) {
   const token = request.cookies.get("fab_admin_session")?.value;
@@ -29,28 +31,77 @@ export async function PUT(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { id, order_status, payment_status, tracking_number, tracking_carrier, notify_customer = true } = body;
+  const {
+    id,
+    order_status,
+    payment_status,
+    tracking_number,
+    tracking_carrier,
+    notify_customer = true,
+  } = body;
 
   if (!id) {
     return NextResponse.json({ error: "Order ID is required" }, { status: 400 });
   }
 
+  // Enforce zero conflict between payment_status and order_status
+  const pairCheck = validateOrderStatusPair(payment_status, order_status);
+  if (!pairCheck.valid) {
+    return NextResponse.json({ error: pairCheck.error }, { status: 400 });
+  }
+
   const supabase = createAdminClient();
 
-  // Read previous state so we know if status changed
-  const { data: previous } = await supabase
+  const { data: previous, error: prevErr } = await supabase
     .from("orders")
-    .select("order_status, payment_status, tracking_number")
+    .select("*, items:order_items(*)")
     .eq("id", id)
     .maybeSingle();
+
+  if (prevErr || !previous) {
+    return NextResponse.json({ error: "Order not found" }, { status: 404 });
+  }
+
+  let emailSent = false;
+  let stockRestored = false;
+
+  // Case 1: Admin manually transitions an unpaid order -> PAID
+  // Run the exact same atomic fulfillment (CAS stock decrement + Customer & Admin confirmation email)!
+  if (previous.payment_status !== "paid" && payment_status === "paid") {
+    const fulfillRes = await fulfillPaidOrder({
+      orderNumber: previous.order_number,
+      razorpayOrderId: previous.razorpay_order_id || undefined,
+    });
+    if (!fulfillRes.success) {
+      return NextResponse.json(
+        { error: fulfillRes.error || "Failed to fulfill paid order" },
+        { status: 500 }
+      );
+    }
+    emailSent = !fulfillRes.alreadyPaid;
+  }
+
+  // Auto-promote 'placed' -> 'confirmed' if paid
+  const finalOrderStatus =
+    payment_status === "paid" && order_status === "placed" ? "confirmed" : order_status;
+
+  // Case 2: Admin cancels a PAID order that wasn't already cancelled -> restore inventory atomically!
+  if (
+    previous.payment_status === "paid" &&
+    previous.order_status !== "cancelled" &&
+    finalOrderStatus === "cancelled"
+  ) {
+    await restoreOrderStock(previous.items || []);
+    stockRestored = true;
+  }
 
   const { data, error } = await supabase
     .from("orders")
     .update({
-      order_status,
+      order_status: finalOrderStatus,
       payment_status,
-      tracking_number,
-      tracking_carrier,
+      tracking_number: tracking_number?.trim() || null,
+      tracking_carrier: tracking_carrier?.trim() || null,
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
@@ -61,20 +112,22 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // Send luxury Brevo status update email when fulfillment status transitions meaningfully
-  let emailSent = false;
-  const statusChanged = previous?.order_status !== order_status;
-  const trackingAdded = !previous?.tracking_number && Boolean(tracking_number);
-
-  if (
+  // Send luxury Brevo status update email ONLY when status/tracking changes meaningfully on paid or cancelled orders
+  const statusChanged = previous.order_status !== finalOrderStatus;
+  const trackingAdded = !previous.tracking_number && Boolean(tracking_number?.trim());
+  const canSendStatusEmail =
     notify_customer &&
-    (statusChanged || (order_status === "shipped" && trackingAdded)) &&
-    ["processing", "shipped", "delivered", "cancelled"].includes(order_status)
-  ) {
-    emailSent = await sendOrderStatusUpdateEmail(data);
+    (statusChanged || (finalOrderStatus === "shipped" && trackingAdded)) &&
+    ((payment_status === "paid" &&
+      ["processing", "shipped", "delivered"].includes(finalOrderStatus)) ||
+      (finalOrderStatus === "cancelled" &&
+        (previous.payment_status === "paid" || payment_status === "refunded")));
+
+  if (canSendStatusEmail) {
+    emailSent = (await sendOrderStatusUpdateEmail(data)) || emailSent;
   }
 
-  return NextResponse.json({ success: true, order: data, emailSent });
+  return NextResponse.json({ success: true, order: data, emailSent, stockRestored });
 }
 
 export async function DELETE(request: NextRequest) {
@@ -101,7 +154,6 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: "Order not found" }, { status: 404 });
   }
 
-  // Guard against accidentally deleting an active verified paid order
   if (existing.payment_status === "paid" && existing.order_status !== "cancelled") {
     return NextResponse.json(
       { error: "Cannot delete an active PAID order. Mark it Cancelled first if needed." },

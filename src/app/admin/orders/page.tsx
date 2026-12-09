@@ -15,6 +15,7 @@ import {
   Mail,
 } from "lucide-react";
 import { Order } from "@/types";
+import { getOrderStatusLabel, getPaymentStatusLabel } from "@/lib/order-status";
 
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -120,15 +121,16 @@ export default function AdminOrdersPage() {
         }),
       });
 
+      const resData = await res.json().catch(() => ({}));
       if (res.ok) {
-        const resData = await res.json().catch(() => ({}));
         await fetchOrders();
         setSelectedOrder(null);
-        if (resData.emailSent) {
-          setSyncMessage("Order updated & luxury status email sent to customer via Brevo!");
-        }
+        const notes: string[] = ["Order updated."];
+        if (resData.stockRestored) notes.push("Stock restored to inventory.");
+        if (resData.emailSent) notes.push("Customer notified via Brevo email.");
+        setSyncMessage(notes.join(" "));
       } else {
-        alert("Failed to update order");
+        alert(resData.error || "Failed to update order");
       }
     } catch {
       alert("Error updating order");
@@ -481,14 +483,14 @@ export default function AdminOrdersPage() {
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${paymentBadge}`}
                     >
-                      {o.payment_status}
+                      {getPaymentStatusLabel(o.payment_status)}
                     </span>
                   </td>
                   <td className="py-3.5 px-4">
                     <span
                       className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase border ${fulfillmentBadge}`}
                     >
-                      {o.order_status}
+                      {getOrderStatusLabel(o.order_status)}
                     </span>
                   </td>
                   <td className="py-3.5 px-4 text-slate-500 whitespace-nowrap">
@@ -605,6 +607,18 @@ export default function AdminOrdersPage() {
                     {selectedOrder.shipping_address.city}, {selectedOrder.shipping_address.state} —{" "}
                     <strong>{selectedOrder.shipping_address.postalCode}</strong>
                   </p>
+                )}
+                {selectedOrder.notes && (
+                  <div
+                    className={`mt-2 p-2.5 rounded text-[11px] border whitespace-pre-line ${
+                      selectedOrder.notes.includes("OVERSELL") ||
+                      selectedOrder.notes.includes("SHORTAGE")
+                        ? "bg-red-50 border-red-300 text-red-800 font-semibold"
+                        : "bg-amber-50 border-amber-200 text-amber-800"
+                    }`}
+                  >
+                    {selectedOrder.notes}
+                  </div>
                 )}
               </div>
 

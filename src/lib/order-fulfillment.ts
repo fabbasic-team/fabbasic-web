@@ -1,6 +1,7 @@
 import crypto from "crypto";
+import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/utils/supabase/admin";
-import { sendOrderConfirmationEmails } from "@/lib/email";
+import { sendOrderConfirmationEmails, sendOversellAlertEmail } from "@/lib/email";
 
 export function getRazorpayCredentials() {
   const keyId = (process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || "").trim();
@@ -61,6 +62,85 @@ export async function fetchRazorpayOrderPayments(razorpayOrderId: string): Promi
   return Array.isArray(data?.items) ? data.items : [];
 }
 
+function safeRevalidateStorefront() {
+  try {
+    revalidatePath("/");
+    revalidatePath("/collections");
+    revalidatePath("/collections/[slug]", "page");
+    revalidatePath("/products/[slug]", "page");
+  } catch {
+    // Non-Next request contexts (e.g. CLI test scripts) ignore revalidatePath
+  }
+}
+
+/**
+ * Optimistic Compare-And-Swap (CAS) stock adjustment.
+ * Prevents lost updates when two concurrent orders touch the same product at the exact same millisecond.
+ */
+export async function atomicAdjustProductStock(
+  productId: string,
+  delta: number
+): Promise<{
+  success: boolean;
+  previousStock: number;
+  newStock: number;
+  shortage: boolean;
+}> {
+  const supabase = createAdminClient();
+  const MAX_RETRIES = 6;
+
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    const { data: prod } = await supabase
+      .from("products")
+      .select("stock_qty")
+      .eq("id", productId)
+      .maybeSingle();
+
+    if (!prod) {
+      return { success: false, previousStock: 0, newStock: 0, shortage: true };
+    }
+
+    const currentStock = Number(prod.stock_qty);
+    const shortage = delta < 0 && currentStock + delta < 0;
+    const targetStock = Math.max(0, Number((currentStock + delta).toFixed(2)));
+
+    // Compare-and-swap: only updates if NO other transaction changed stock_qty since our read
+    const { data: updated, error } = await supabase
+      .from("products")
+      .update({
+        stock_qty: targetStock,
+        is_in_stock: targetStock > 0,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", productId)
+      .eq("stock_qty", prod.stock_qty)
+      .select("stock_qty")
+      .maybeSingle();
+
+    if (!error && updated) {
+      return {
+        success: true,
+        previousStock: currentStock,
+        newStock: Number(updated.stock_qty),
+        shortage,
+      };
+    }
+  }
+
+  return { success: false, previousStock: 0, newStock: 0, shortage: true };
+}
+
+/**
+ * Restores purchased item stock back to inventory atomically when a PAID order is cancelled.
+ */
+export async function restoreOrderStock(orderItems: Array<{ product_id?: string | null; quantity: number }>) {
+  for (const item of orderItems) {
+    if (!item.product_id) continue;
+    await atomicAdjustProductStock(item.product_id, Number(item.quantity));
+  }
+  safeRevalidateStorefront();
+}
+
 export interface FulfillResult {
   success: boolean;
   alreadyPaid?: boolean;
@@ -70,7 +150,8 @@ export interface FulfillResult {
 
 /**
  * Atomically marks an order as PAID, validates paid amount in paise,
- * decrements stock exactly once, and dispatches confirmation emails once.
+ * decrements stock with CAS concurrency protection (flagging any edge-case oversell),
+ * refreshes storefront ISR cache, and dispatches confirmation emails ONCE.
  */
 export async function fulfillPaidOrder(params: {
   orderNumber?: string;
@@ -144,28 +225,54 @@ export async function fulfillPaidOrder(params: {
     return { success: true, alreadyPaid: true, order: existingOrder };
   }
 
-  // Decrement inventory ONCE
+  // Atomic CAS inventory decrement + oversell detection
+  const shortages: Array<{
+    title: string;
+    requested: number;
+    availableBefore: number;
+    unit: string;
+  }> = [];
+
   if (Array.isArray(updatedOrder.items)) {
     for (const item of updatedOrder.items) {
       if (!item.product_id) continue;
-      const { data: prod } = await supabase
-        .from("products")
-        .select("stock_qty")
-        .eq("id", item.product_id)
-        .maybeSingle();
-
-      if (prod) {
-        const newStock = Math.max(0, Number((Number(prod.stock_qty) - Number(item.quantity)).toFixed(2)));
-        await supabase
-          .from("products")
-          .update({
-            stock_qty: newStock,
-            is_in_stock: newStock > 0,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", item.product_id);
+      const qty = Number(item.quantity);
+      const adj = await atomicAdjustProductStock(item.product_id, -qty);
+      if (adj.shortage) {
+        shortages.push({
+          title: item.product_title,
+          requested: qty,
+          availableBefore: adj.previousStock,
+          unit: item.selling_unit || "unit",
+        });
       }
     }
+  }
+
+  // Immediately revalidate storefront so out-of-stock overlay appears right away
+  safeRevalidateStorefront();
+
+  // If an edge-case concurrent late payment oversold stock, flag the order & urgently alert Admin
+  if (shortages.length > 0) {
+    const shortageSummary = shortages
+      .map((s) => `${s.title} (paid ${s.requested}, stock was ${s.availableBefore})`)
+      .join("; ");
+    const existingNotes = updatedOrder.notes ? `${updatedOrder.notes}\n` : "";
+    await supabase
+      .from("orders")
+      .update({
+        notes: `${existingNotes}[STOCK SHORTAGE / OVERSELL ALERT] ${shortageSummary}`,
+      })
+      .eq("id", updatedOrder.id);
+
+    await sendOversellAlertEmail({
+      orderNumber: updatedOrder.order_number,
+      customerName: updatedOrder.customer_name,
+      customerPhone: updatedOrder.customer_phone,
+      customerEmail: updatedOrder.customer_email,
+      razorpayPaymentId: updatedOrder.razorpay_payment_id,
+      shortages,
+    }).catch(() => {});
   }
 
   // Send customer + admin Brevo emails ONCE

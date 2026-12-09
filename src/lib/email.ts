@@ -1,3 +1,5 @@
+import { getOrderStatusLabel } from "@/lib/order-status";
+
 export interface OrderEmailItem {
   product_title: string;
   product_image?: string | null;
@@ -473,37 +475,37 @@ export async function sendOrderStatusUpdateEmail(order: OrderEmailPayload): Prom
     }
   > = {
     processing: {
-      subject: `Order #${order.order_number} Is Being Cut & Inspected — FAB BASIC`,
+      subject: `Order #${order.order_number}: ${getOrderStatusLabel("processing")} — FAB BASIC`,
       eyebrow: "Atelier Update",
       title: "Your Fabrics Are Being Prepared",
-      badge: "Cutting & Inspection",
+      badge: getOrderStatusLabel("processing"),
       badgeColor: "gold",
       intro:
         "Our clothiers are currently measuring, pinking-shear cutting, and quality-inspecting your fabric selections prior to dispatch.",
     },
     shipped: {
-      subject: `Dispatched: Order #${order.order_number} Is On Its Way — FAB BASIC`,
+      subject: `Order #${order.order_number}: ${getOrderStatusLabel("shipped")} — FAB BASIC`,
       eyebrow: "Shipment Dispatched",
       title: "Your Bespoke Order Has Shipped",
-      badge: "In Transit",
+      badge: getOrderStatusLabel("shipped"),
       badgeColor: "green",
       intro:
         "Your fabric cuts have been moisture-sealed, carefully packed, and handed over to our insured delivery partner.",
     },
     delivered: {
-      subject: `Delivered: Order #${order.order_number} — FAB BASIC`,
+      subject: `Order #${order.order_number}: ${getOrderStatusLabel("delivered")} — FAB BASIC`,
       eyebrow: "Delivery Completed",
       title: "Your Fabrics Have Arrived",
-      badge: "Delivered",
+      badge: getOrderStatusLabel("delivered"),
       badgeColor: "green",
       intro:
         "Your FAB BASIC parcel has been marked delivered. We hope these textiles craft an extraordinary garment for your wardrobe.",
     },
     cancelled: {
-      subject: `Order #${order.order_number} Cancelled — FAB BASIC`,
+      subject: `Order #${order.order_number}: ${getOrderStatusLabel("cancelled")} — FAB BASIC`,
       eyebrow: "Order Update",
       title: "Your Order Has Been Cancelled",
-      badge: "Cancelled",
+      badge: getOrderStatusLabel("cancelled"),
       badgeColor: "red",
       intro:
         order.payment_status === "refunded"
@@ -653,6 +655,67 @@ export async function sendContactInquiryEmail(input: {
     to: [{ email: adminEmail, name: "FAB BASIC Concierge" }],
     replyTo: { email: input.email, name: input.name },
     subject: `Tailoring Inquiry from ${input.name} — FAB BASIC`,
+    htmlContent,
+  });
+  return res.ok;
+}
+
+export async function sendOversellAlertEmail(params: {
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  razorpayPaymentId?: string | null;
+  shortages: Array<{ title: string; requested: number; availableBefore: number; unit: string }>;
+}): Promise<boolean> {
+  const { adminEmail } = getBrevoConfig();
+  const rows = params.shortages
+    .map(
+      (s) =>
+        `<tr>
+          <td style="padding:8px;border-bottom:1px solid #FECACA;font-weight:600;color:#7F1D1D;">${escapeHtml(s.title)}</td>
+          <td style="padding:8px;border-bottom:1px solid #FECACA;text-align:center;">${s.requested} (${escapeHtml(s.unit)})</td>
+          <td style="padding:8px;border-bottom:1px solid #FECACA;text-align:center;font-weight:700;color:#B91C1C;">${s.availableBefore}</td>
+        </tr>`
+    )
+    .join("");
+
+  const bodyHtml = `
+    <p style="margin:0 0 16px 0;font-size:14px;line-height:1.65;color:#7F1D1D;">
+      <strong>Action Required:</strong> A concurrent payment completed for order <strong>#${escapeHtml(params.orderNumber)}</strong> after available stock had already been depleted. Stock has been clamped to <code>0</code> (Out of Stock) — please check mill inventory or initiate a refund in Razorpay Dashboard.
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FEF2F2;border:1px solid #FECACA;border-radius:4px;margin-bottom:18px;font-size:12.5px;">
+      <thead>
+        <tr style="background:#FEE2E2;color:#991B1B;text-transform:uppercase;font-size:10px;">
+          <th style="padding:8px;text-align:left;">Fabric</th>
+          <th style="padding:8px;text-align:center;">Paid Qty</th>
+          <th style="padding:8px;text-align:center;">Stock Available</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <p style="margin:0;font-size:13px;line-height:1.7;color:#1E293B;">
+      <strong>Customer:</strong> ${escapeHtml(params.customerName)}<br/>
+      <strong>Phone:</strong> ${escapeHtml(params.customerPhone)}<br/>
+      <strong>Email:</strong> ${escapeHtml(params.customerEmail)}<br/>
+      <strong>Razorpay Payment ID:</strong> <code style="font-family:monospace;">${escapeHtml(params.razorpayPaymentId || "N/A")}</code>
+    </p>
+  `;
+
+  const htmlContent = renderLuxuryShell({
+    preheader: `URGENT STOCK SHORTAGE on paid order #${params.orderNumber}`,
+    bannerEyebrow: "Urgent Inventory Alert",
+    bannerTitle: `Stock Shortage on Order #${params.orderNumber}`,
+    bannerSubline: "Concurrent checkout completed with insufficient remaining stock.",
+    badgeText: "Manual Review Required",
+    badgeColor: "red",
+    bodyHtml,
+    footerNote: "Automated FAB BASIC Concurrency & Oversell Guard",
+  });
+
+  const res = await sendBrevoEmail({
+    to: [{ email: adminEmail, name: "FAB BASIC Admin" }],
+    subject: `[URGENT STOCK SHORTAGE] Paid Order #${params.orderNumber} — Action Needed`,
     htmlContent,
   });
   return res.ok;

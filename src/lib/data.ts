@@ -50,7 +50,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   announcement_active: true,
   announcement_text: "New Season Fabrics | Discover our latest collection",
   announcement_link: "/collections",
-  contact_email: "care@fabbasic.com",
+  contact_email: "fabbasic.com@gmail.com",
   contact_phone: "+91 98765 43210",
   contact_address: "Heritage Textile House, Mumbai, India",
   whatsapp_number: "+919876543210",
