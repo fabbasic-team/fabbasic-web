@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
-const canonicalDomain = process.env.CANONICAL_DOMAIN?.replace(/^https?:\/\//, "").replace(/\/$/, "");
+const canonicalDomain = (process.env.CANONICAL_DOMAIN || "fabbasic.com")
+  .replace(/^https?:\/\//, "")
+  .replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   images: {

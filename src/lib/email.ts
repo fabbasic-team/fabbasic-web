@@ -45,9 +45,13 @@ const BRAND_LOGO_URL =
   "https://res.cloudinary.com/bwu4hzuc/image/upload/w_380,q_auto:best,f_png/fab-basic/brand/fab_basic_logo_transparent.png";
 
 function getSiteOrigin(): string {
-  const canonical = process.env.CANONICAL_DOMAIN?.trim() || process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (!canonical) return "";
-  return canonical.startsWith("http") ? canonical.replace(/\/$/, "") : `https://${canonical.replace(/\/$/, "")}`;
+  const canonical =
+    process.env.CANONICAL_DOMAIN?.trim() ||
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    "fabbasic.com";
+  return canonical.startsWith("http")
+    ? canonical.replace(/\/$/, "")
+    : `https://${canonical.replace(/\/$/, "")}`;
 }
 
 function getBrevoConfig() {

@@ -4,6 +4,7 @@ import { CartProvider } from "@/context/CartContext";
 import { WishlistProvider } from "@/context/WishlistContext";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://fabbasic.com"),
   title: "FAB BASIC | Luxury Fabrics & Bespoke Tailoring Textiles",
   description:
     "STITCH • STYLE • ELEGANCE — Purveyors of finest shirting fabrics, luxury suiting cloth, traditional Indian weaves, and bespoke tailoring materials.",
