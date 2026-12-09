@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/utils/supabase/admin";
+import { sendNewsletterWelcomeEmail } from "@/lib/email";
 
 export async function POST(request: NextRequest) {
   try {
@@ -66,6 +67,9 @@ export async function POST(request: NextRequest) {
         console.error("Brevo sync error:", brevoErr);
       }
     }
+
+    // 4. Send branded welcome email via Brevo
+    await sendNewsletterWelcomeEmail(cleanEmail).catch(() => {});
 
     return NextResponse.json({
       message: "Welcome to the FAB BASIC Gazette. You have been successfully subscribed.",

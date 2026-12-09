@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { verifyAdminSession } from "@/utils/auth";
 import { createAdminClient } from "@/utils/supabase/admin";
 
@@ -54,6 +55,11 @@ export async function POST(request: NextRequest) {
       .from("products")
       .update({ updated_at: new Date().toISOString() })
       .eq("id", productId);
+
+    revalidatePath("/");
+    revalidatePath("/collections");
+    revalidatePath("/collections/[slug]", "page");
+    revalidatePath("/products/[slug]", "page");
 
     return NextResponse.json({ success: true, image: newImage });
   } catch (error: any) {

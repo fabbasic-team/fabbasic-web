@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { verifyAdminSession } from "@/utils/auth";
 import { createAdminClient } from "@/utils/supabase/admin";
+
+function revalidateStorefront() {
+  revalidatePath("/");
+  revalidatePath("/collections");
+  revalidatePath("/collections/[slug]", "page");
+  revalidatePath("/products/[slug]", "page");
+}
 
 export async function GET(request: NextRequest) {
   const token = request.cookies.get("fab_admin_session")?.value;
@@ -42,19 +50,26 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { images = [], ...productFields } = body;
+  const { images = [], category: _category, id: _id, ...productFields } = body;
   const supabase = createAdminClient();
 
   const slug =
-    productFields.slug ||
-    productFields.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") +
-      `-${Date.now().toString().slice(-4)}`;
+    productFields.slug?.trim() ||
+    productFields.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "") + `-${Date.now().toString().slice(-4)}`;
+
+  const stockQty = Number(productFields.stock_qty ?? 0);
 
   const { data: newProduct, error: prodErr } = await supabase
     .from("products")
     .insert([
       {
         ...productFields,
+        category_id: productFields.category_id || null,
+        stock_qty: stockQty,
+        is_in_stock: stockQty > 0,
         slug,
       },
     ])
@@ -65,19 +80,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: prodErr.message }, { status: 500 });
   }
 
-  if (images && images.length > 0) {
+  if (Array.isArray(images) && images.length > 0) {
+    const hasExplicitPrimary = images.some((i: any) => i.is_primary === true);
     const imageRows = images.map((img: any, idx: number) => ({
       product_id: newProduct.id,
-      image_url: img.url,
-      image_public_id: img.public_id || null,
-      alt_text: img.alt || newProduct.title,
-      is_primary: idx === 0 || img.is_primary === true,
+      image_url: img.image_url || img.url,
+      image_public_id: img.image_public_id || img.public_id || null,
+      alt_text: img.alt_text || img.alt || newProduct.title,
+      is_primary: hasExplicitPrimary ? img.is_primary === true : idx === 0,
       display_order: idx + 1,
     }));
 
     await supabase.from("product_images").insert(imageRows);
   }
 
+  revalidateStorefront();
   return NextResponse.json({ success: true, product: newProduct });
 }
 
@@ -88,20 +105,28 @@ export async function PUT(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { id, images, category, ...updates } = body;
+  const { id, images, category: _category, created_at: _created, ...updates } = body;
 
   if (!id) {
     return NextResponse.json({ error: "Product ID is required" }, { status: 400 });
   }
 
   const supabase = createAdminClient();
+  const sanitizedUpdates: Record<string, any> = {
+    ...updates,
+    category_id: updates.category_id || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (updates.stock_qty !== undefined) {
+    const stockQty = Number(updates.stock_qty);
+    sanitizedUpdates.stock_qty = stockQty;
+    sanitizedUpdates.is_in_stock = stockQty > 0;
+  }
 
   const { data: updatedProduct, error: updateErr } = await supabase
     .from("products")
-    .update({
-      ...updates,
-      updated_at: new Date().toISOString(),
-    })
+    .update(sanitizedUpdates)
     .eq("id", id)
     .select()
     .single();
@@ -114,12 +139,13 @@ export async function PUT(request: NextRequest) {
     await supabase.from("product_images").delete().eq("product_id", id);
 
     if (images.length > 0) {
+      const hasExplicitPrimary = images.some((i: any) => i.is_primary === true);
       const imageRows = images.map((img: any, idx: number) => ({
         product_id: id,
         image_url: img.image_url || img.url,
         image_public_id: img.image_public_id || img.public_id || null,
         alt_text: img.alt_text || img.alt || updatedProduct.title,
-        is_primary: idx === 0 || img.is_primary === true,
+        is_primary: hasExplicitPrimary ? img.is_primary === true : idx === 0,
         display_order: idx + 1,
       }));
 
@@ -127,6 +153,7 @@ export async function PUT(request: NextRequest) {
     }
   }
 
+  revalidateStorefront();
   return NextResponse.json({ success: true, product: updatedProduct });
 }
 
@@ -150,5 +177,6 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  revalidateStorefront();
   return NextResponse.json({ success: true });
 }

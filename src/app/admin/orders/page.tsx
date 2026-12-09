@@ -11,6 +11,8 @@ import {
   Download,
   ShieldCheck,
   Printer,
+  Trash2,
+  Mail,
 } from "lucide-react";
 import { Order } from "@/types";
 
@@ -20,6 +22,7 @@ export default function AdminOrdersPage() {
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [statusUpdateLoading, setStatusUpdateLoading] = useState(false);
   const [syncingAll, setSyncingAll] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
   const [checkingOrderId, setCheckingOrderId] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
@@ -118,8 +121,12 @@ export default function AdminOrdersPage() {
       });
 
       if (res.ok) {
+        const resData = await res.json().catch(() => ({}));
         await fetchOrders();
         setSelectedOrder(null);
+        if (resData.emailSent) {
+          setSyncMessage("Order updated & luxury status email sent to customer via Brevo!");
+        }
       } else {
         alert("Failed to update order");
       }
@@ -127,6 +134,46 @@ export default function AdminOrdersPage() {
       alert("Error updating order");
     } finally {
       setStatusUpdateLoading(false);
+    }
+  };
+
+  const handleDeleteOrder = async (order: Order) => {
+    if (order.payment_status === "paid" && order.order_status !== "cancelled") {
+      alert("Active PAID orders cannot be deleted directly. Mark it Cancelled first.");
+      return;
+    }
+    if (!confirm(`Delete order ${order.order_number}? This cannot be undone.`)) return;
+
+    try {
+      const res = await fetch(`/api/admin/orders?id=${order.id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setOrders((prev) => prev.filter((o) => o.id !== order.id));
+        if (selectedOrder?.id === order.id) setSelectedOrder(null);
+        setSyncMessage(`Deleted order ${order.order_number}.`);
+      } else {
+        alert(data.error || "Failed to delete order");
+      }
+    } catch {
+      alert("Error deleting order");
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setSendingTestEmail(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch("/api/admin/test-email", { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        setSyncMessage(`Test email sent via Brevo to ${data.to} (Message ID: ${data.messageId || "queued"}).`);
+      } else {
+        setSyncMessage(`Test email failed: ${data.error || "Unknown error"}`);
+      }
+    } catch {
+      setSyncMessage("Error sending test email");
+    } finally {
+      setSendingTestEmail(false);
     }
   };
 
@@ -339,6 +386,15 @@ export default function AdminOrdersPage() {
           </button>
 
           <button
+            onClick={handleSendTestEmail}
+            disabled={sendingTestEmail}
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded shadow-2xs transition-colors disabled:opacity-60"
+          >
+            <Mail className={`w-3.5 h-3.5 text-gold ${sendingTestEmail ? "animate-pulse" : ""}`} />
+            <span>{sendingTestEmail ? "Sending Preview..." : "Send Test Email"}</span>
+          </button>
+
+          <button
             onClick={handleExportDispatchCsv}
             className="inline-flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold rounded shadow-2xs transition-colors"
           >
@@ -468,6 +524,16 @@ export default function AdminOrdersPage() {
                         <Eye className="w-3.5 h-3.5" />
                         <span>View</span>
                       </button>
+
+                      {(o.payment_status !== "paid" || o.order_status === "cancelled") && (
+                        <button
+                          onClick={() => handleDeleteOrder(o)}
+                          className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded transition-colors"
+                          title="Delete unpaid or cancelled order"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
